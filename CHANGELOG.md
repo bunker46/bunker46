@@ -7,6 +7,36 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-02
+
+Fixes security problems, one of which lets a malicious relay stop the server. Please update soon. There
+are no database migrations and no settings to change.
+
+### Security
+
+- A malicious relay could stop the server with an invalid message, and do so again after every restart.
+  This affected everyone on the server. It took a user who added or tested that relay, or who accepted
+  a `nostrconnect://` URI with it.
+- A client, also an unknown one, could write lines of its own in the server log.
+- Answers to a client are only sent to the relay that delivered the request and to the relays of that
+  client's connection. They also went to relays that only belong to other connections with the same key.
+  Such a relay could not read them, but could see that there was contact.
+- A code from the authenticator app signs in only once. To sign in on a second device right after the
+  first, wait for the next code.
+- A client can have at most 100 permission requests waiting for approval on a connection. There was no
+  limit.
+- The answer to adding a key no longer contains the encrypted secret key.
+
+### Fixed
+
+- A client whose connection was revoked can be paired again with a new `bunker://` or `nostrconnect://`
+  URI. The new connection replaces the revoked one and does not inherit its permissions. Until now,
+  pairing failed and used up the secret.
+- The API refuses a new password that is too short or too long for the sign-in form. With such a
+  password, you could not sign in any more. The web interface already refused one that is too short.
+- Invalid requests to the API are answered with an error that says so, instead of a server error, or
+  being stored as they are.
+
 ## [0.3.0] - 2027-01-02
 
 Keeps you signed in while you use the web interface, adds recovery codes for two-factor
@@ -235,7 +265,8 @@ First tagged release. Until now Bunker46 was only available as the `main` branch
 - `docker-compose.yml` now passes `TRUST_PROXY` to the server. A value that was already in `.env` had no
   effect before and takes effect now.
 
-[Unreleased]: https://github.com/bunker46/bunker46/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/bunker46/bunker46/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/bunker46/bunker46/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/bunker46/bunker46/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/bunker46/bunker46/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/bunker46/bunker46/compare/v0.2.1...v0.2.2
