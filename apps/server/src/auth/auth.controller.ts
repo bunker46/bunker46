@@ -25,7 +25,7 @@ import { CREDENTIALS_LIMIT } from '../common/rate-limits.js';
 import { withCode } from '../common/with-code.js';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { AuthService, refreshTokenDays } from './auth.service.js';
-import { TotpService } from './totp.service.js';
+import { checkTotpCode, TotpService } from './totp.service.js';
 import { PasskeyService } from './passkey.service.js';
 import { UsersService } from '../users/users.service.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
@@ -204,11 +204,11 @@ export class AuthController {
   async verifyTotp(
     @Req() req: FastifyRequest & { user: { sub: string } },
     @Res({ passthrough: true }) reply: FastifyReply,
-    @Body() body: { code: string },
+    @Body() body?: { code?: unknown },
   ) {
     const result = await this.authService.verifyTotp(
       req.user.sub,
-      body.code,
+      body?.code,
       sessionContextFromRequest(req),
     );
     return this.issueSession(reply, result);
@@ -250,13 +250,12 @@ export class AuthController {
   async enableTotp(
     @Req() req: FastifyRequest & { user: { sub: string } },
     @Res({ passthrough: true }) reply: FastifyReply,
-    @Body() body: { secret: string; code: string; password?: unknown },
+    @Body() body?: { secret?: unknown; code?: unknown; password?: unknown },
   ) {
     await this.usersService.confirmPassword(req.user.sub, body?.password);
-    const { verifySync } = await import('otplib');
-    const result = verifySync({ token: body.code, secret: body.secret });
-    const valid = result.valid;
-    if (!valid) {
+    const secret = body?.secret;
+    const check = checkTotpCode(secret, body?.code);
+    if (typeof secret !== 'string' || !check.valid) {
       return {
         success: false,
         message: 'Invalid TOTP code',
@@ -266,7 +265,7 @@ export class AuthController {
 
     // This ends all sessions of the user. They have just given their password and a code, so they get
     // a new session instead of having to log in again.
-    const recoveryCodes = await this.totpService.enableTotp(req.user.sub, body.secret);
+    const recoveryCodes = await this.totpService.enableTotp(req.user.sub, secret, check.timeStep);
     const session = await this.authService.createVerifiedSession(
       req.user.sub,
       sessionContextFromRequest(req),

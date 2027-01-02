@@ -131,7 +131,7 @@ export class UsersService {
 
   async updatePassword(
     userId: string,
-    currentPassword: string,
+    currentPassword: unknown,
     newPassword: string,
     keepSessionId?: string,
   ): Promise<void> {

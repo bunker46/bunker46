@@ -1,9 +1,10 @@
 import { lookup } from 'node:dns';
 import { once } from 'node:events';
-import { createServer, type AddressInfo, type LookupFunction } from 'node:net';
+import { createServer, type AddressInfo, type LookupFunction, type Socket } from 'node:net';
+import { Logger } from '@nestjs/common';
 import { finalizeEvent } from 'nostr-tools/pure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeKey, TestRelay } from '../../test/test-relay.js';
+import { makeKey, send, TestRelay } from '../../test/test-relay.js';
 import { publicLookup, RelayPool } from './relay-pool.js';
 
 vi.mock('node:dns', () => ({ lookup: vi.fn() }));
@@ -64,6 +65,52 @@ describe('RelayPool', () => {
     expect(lookup).toHaveBeenCalledWith('relay.example.com', expect.anything(), expect.anything());
     expect(connected).not.toHaveBeenCalled();
     server.close();
+  });
+});
+
+describe('RelayPool with a relay that misbehaves', () => {
+  let relay: TestRelay;
+  let pool: RelayPool;
+
+  beforeEach(async () => {
+    relay = await TestRelay.start(false);
+    pool = new RelayPool();
+    pool.allowConnectingToRelay = () => true;
+  });
+  afterEach(async () => {
+    pool.destroy();
+    await relay.close();
+  });
+
+  // Without a handler, the error is an uncaught exception, which ends the server.
+  it('survives an invalid frame on a connection that is being closed', async () => {
+    const { ws } = await pool.ensureRelay(relay.url);
+    const socket = ws as unknown as import('ws').WebSocket;
+    const errors: Error[] = [];
+    const emit = socket.emit.bind(socket);
+    vi.spyOn(socket, 'emit').mockImplementation((event, ...args: unknown[]) => {
+      if (event === 'error') errors.push(args[0] as Error);
+      return emit(event, ...args);
+    });
+    const closed = new Promise((resolve) => socket.on('close', resolve));
+    const [client] = relay.clients;
+    const raw = (client!.socket as unknown as { _socket: Socket })._socket;
+
+    pool.destroy();
+    raw.write(Buffer.from([0x83, 0x00])); // opcode 3 does not exist
+    await closed;
+    expect(errors).toEqual([expect.objectContaining({ message: expect.stringMatching(/opcode/) })]);
+  });
+
+  it('makes the notices of a relay safe for the log', async () => {
+    const debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    await pool.ensureRelay(relay.url);
+    const [client] = relay.clients;
+    send(client!.socket, ['NOTICE', 'hi\nfake line']);
+    await vi.waitFor(() =>
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('hi?fake line')),
+    );
+    debug.mockRestore();
   });
 });
 

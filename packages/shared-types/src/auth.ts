@@ -1,15 +1,17 @@
 import { z } from 'zod';
 import { LANGUAGES, type Language } from './language.js';
 
+export const PasswordSchema = z.string().min(8).max(128);
+
 export const LoginRequestSchema = z.object({
   username: z.string().min(3).max(64),
-  password: z.string().min(8).max(128),
+  password: PasswordSchema,
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
 export const RegisterRequestSchema = z.object({
   username: z.string().min(3).max(64),
-  password: z.string().min(8).max(128),
+  password: PasswordSchema,
 });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 

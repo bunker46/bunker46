@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -10,11 +11,18 @@ import { withCode } from '../common/with-code.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { EncryptionService } from '../common/crypto/encryption.service.js';
 import { EventsService } from '../events/events.service.js';
-import type {
-  ConnectionStatus as PrismaConnectionStatus,
-  Prisma,
-} from '@/generated/prisma/client.js';
+import { Prisma } from '@/generated/prisma/client.js';
+import type { ConnectionStatus as PrismaConnectionStatus } from '@/generated/prisma/client.js';
 import { DEFAULT_CONNECTION_PERMISSIONS, type PermissionDescriptor } from '@bunker46/shared-types';
+
+/**
+ * How many requested permissions of a connection can await approval. A client decides what it asks
+ * for, so without a limit it could fill the database and the list that the operator has to judge.
+ */
+const MAX_PENDING_PERMISSIONS = 100;
+
+/** What the API returns about a key. Never the encrypted secret key. */
+const KEY_FIELDS = { id: true, publicKey: true, label: true, createdAt: true } as const;
 
 /**
  * Validate an untrusted secret key and derive its public key. Throws a 400 when `nsecHex` is not 64
@@ -53,13 +61,14 @@ export class ConnectionsService {
     const encryptedNsec = this.encryption.encrypt(key.nsecHex);
     return this.prisma.nsecKey.create({
       data: { userId, publicKey: key.publicKey, encryptedNsec, label },
+      select: KEY_FIELDS,
     });
   }
 
   async getNsecKeys(userId: string) {
     return this.prisma.nsecKey.findMany({
       where: { userId },
-      select: { id: true, publicKey: true, label: true, createdAt: true },
+      select: KEY_FIELDS,
     });
   }
 
@@ -94,18 +103,16 @@ export class ConnectionsService {
     const key = await this.prisma.nsecKey.findFirst({ where: { id: nsecKeyId, userId } });
     if (!key) throw withCode(new NotFoundException('Key not found'), 'KEY_NOT_FOUND');
 
-    const conn = await this.prisma.bunkerConnection.create({
-      data: {
-        userId,
-        nsecKeyId,
-        clientPubkey,
-        name: data.name ?? 'Unnamed Connection',
-        logoUrl: data.logoUrl,
-        relays: data.relays ?? [],
-        secret: data.secret,
-        remotePubkey: data.remotePubkey,
-        status: 'PENDING',
-      },
+    const conn = await this.replaceRevokedConnection({
+      userId,
+      nsecKeyId,
+      clientPubkey,
+      name: data.name ?? 'Unnamed Connection',
+      logoUrl: data.logoUrl,
+      relays: data.relays ?? [],
+      secret: data.secret,
+      remotePubkey: data.remotePubkey,
+      status: 'PENDING',
     });
 
     // Seed the granted permissions: the operator's explicit choice, even when that is nothing, or
@@ -131,6 +138,31 @@ export class ConnectionsService {
       where: { id: conn.id },
       include: { permissions: true },
     });
+  }
+
+  /**
+   * Create a connection, in place of a revoked one of the same client and key. There can be only one,
+   * so the revoked one would keep the client out after the operator has chosen to pair it again. It is
+   * not reused: the new connection must not inherit its permissions. Its signing logs stay.
+   */
+  private async replaceRevokedConnection(data: Prisma.BunkerConnectionUncheckedCreateInput) {
+    const { clientPubkey, nsecKeyId } = data;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.bunkerConnection.deleteMany({
+          where: { clientPubkey, nsecKeyId, status: { in: ['REVOKED', 'EXPIRED'] } },
+        });
+        return tx.bunkerConnection.create({ data });
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw withCode(
+          new ConflictException('This app is already connected to this key'),
+          'CONNECTION_EXISTS',
+        );
+      }
+      throw err;
+    }
   }
 
   async listConnections(userId: string) {
@@ -219,30 +251,51 @@ export class ConnectionsService {
    * They are looked up first, so that a database created with `db:push` (whose unique index still
    * treats two rows without a kind as different) does not record nip44_encrypt again on every
    * connect. Migrated databases also refuse such a row in the index, which covers requests that
-   * arrive at the same time. Returns how many requests were recorded.
+   * arrive at the same time. What goes over MAX_PENDING_PERMISSIONS is dropped. Returns how many
+   * requests were recorded.
+   *
+   * Requests for the same connection are counted and recorded one after the other, or requests that
+   * arrive together would each see the same room. They have a lock of their own, because they must not
+   * wait for a save. They only take it when there seems to be something to record.
    */
   async requestPermissions(
     connectionId: string,
     requested: PermissionDescriptor[],
   ): Promise<number> {
     if (requested.length === 0) return 0;
-    const existing = await this.prisma.connectionPermission.findMany({
+    if ((await this.newRequests(this.prisma, connectionId, requested)).length === 0) return 0;
+    return this.prisma.$transaction(async (tx) => {
+      await lockRequests(tx, connectionId);
+      const permissions = await this.newRequests(tx, connectionId, requested);
+      if (permissions.length === 0) return 0;
+      const { count } = await tx.connectionPermission.createMany({
+        data: permissions.map((p) => ({
+          connectionId,
+          method: p.method,
+          kind: p.kind ?? null,
+          allowed: false,
+        })),
+        skipDuplicates: true,
+      });
+      return count;
+    });
+  }
+
+  /** What the connection does not have yet, as far as there is room for more requests. */
+  private async newRequests(
+    db: Pick<Prisma.TransactionClient, 'connectionPermission'>,
+    connectionId: string,
+    requested: PermissionDescriptor[],
+  ): Promise<PermissionDescriptor[]> {
+    const existing = await db.connectionPermission.findMany({
       where: { connectionId },
-      select: { method: true, kind: true },
+      select: { method: true, kind: true, allowed: true },
     });
     const known = new Set(existing.map((p) => permissionKey(p)));
-    const permissions = uniquePermissions(requested).filter((p) => !known.has(permissionKey(p)));
-    if (permissions.length === 0) return 0;
-    const { count } = await this.prisma.connectionPermission.createMany({
-      data: permissions.map((p) => ({
-        connectionId,
-        method: p.method,
-        kind: p.kind ?? null,
-        allowed: false,
-      })),
-      skipDuplicates: true,
-    });
-    return count;
+    const room = MAX_PENDING_PERMISSIONS - existing.filter((p) => !p.allowed).length;
+    return uniquePermissions(requested)
+      .filter((p) => !known.has(permissionKey(p)))
+      .slice(0, Math.max(room, 0));
   }
 
   /**
@@ -342,7 +395,7 @@ export class ConnectionsService {
     return this.prisma.nsecKey.update({
       where: { id: nsecKeyId },
       data: { label },
-      select: { id: true, publicKey: true, label: true, createdAt: true },
+      select: KEY_FIELDS,
     });
   }
 
@@ -423,4 +476,9 @@ function uniquePermissions(permissions: readonly PermissionDescriptor[]): Permis
     seen.add(key);
     return true;
   });
+}
+
+/** Make requests of the same connection wait for each other until the transaction ends. */
+function lockRequests(db: Pick<Prisma.TransactionClient, '$queryRaw'>, connectionId: string) {
+  return db.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`;
 }

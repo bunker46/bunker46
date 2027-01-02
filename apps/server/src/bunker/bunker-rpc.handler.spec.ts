@@ -129,14 +129,34 @@ describe('BunkerRpcHandler', () => {
       const lookup = vi.fn().mockResolvedValue(['wss://new.example.com']);
       handler.setRelayLookup(lookup);
       const res = await handle(request('switch_relays'));
-      expect(res).toEqual({ id: 'req-1', result: '["wss://new.example.com"]' });
+      expect(res).toMatchObject({ id: 'req-1', result: '["wss://new.example.com"]' });
       expect(lookup).toHaveBeenCalledWith('user-1', []);
     });
 
     it('answers null when there is nothing to offer', async () => {
       vi.mocked(connections.findByClientAndSigner!).mockResolvedValue(makeConnection([]) as never);
       handler.setRelayLookup(async () => []);
-      expect(await handle(request('switch_relays'))).toEqual({ id: 'req-1', result: 'null' });
+      expect(await handle(request('switch_relays'))).toMatchObject({ id: 'req-1', result: 'null' });
+    });
+  });
+
+  describe('where to answer', () => {
+    const lookup = vi.fn().mockResolvedValue(['wss://connection.example', 'wss://user.example']);
+    beforeEach(() => handler.setRelayLookup(lookup));
+
+    it('names the relays of the connection', async () => {
+      vi.mocked(connections.findByClientAndSigner!).mockResolvedValue(makeConnection([]) as never);
+      const res = await handle(request('ping'));
+      expect(lookup).toHaveBeenCalledWith('user-1', ['wss://relay.example.com']);
+      expect(res.replyRelays).toEqual(['wss://connection.example', 'wss://user.example']);
+    });
+
+    it.each([
+      ['unknown', null],
+      ['revoked', makeConnection([], 'REVOKED')],
+    ])('names no relays for an %s client', async (_name, connection) => {
+      vi.mocked(connections.findByClientAndSigner!).mockResolvedValue(connection as never);
+      expect((await handle(request('ping'))).replyRelays).toBeUndefined();
     });
   });
 

@@ -39,6 +39,19 @@ testWithAuth.describe('Settings Security', () => {
     },
   );
 
+  testWithAuth(
+    'should refuse a new password that the sign-in form does not accept',
+    async ({ loggedInPage: page }) => {
+      await page.goto('/settings/security');
+      const tooLong = 'x'.repeat(129);
+      await page.getByPlaceholder('Enter current password').fill(DEFAULT_PASSWORD);
+      await page.getByPlaceholder('At least 8 characters').fill(tooLong);
+      await page.getByPlaceholder('Repeat new password').fill(tooLong);
+      await page.getByRole('button', { name: 'Update Password' }).click();
+      await expect(page.getByText('The password must have 8 to 128 characters.')).toBeVisible();
+    },
+  );
+
   testWithAuth('should change password and show success', async ({ loggedInPage: page }) => {
     await page.goto('/settings/security');
     await expect(page.getByRole('heading', { name: 'Change Password' })).toBeVisible({

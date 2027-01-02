@@ -28,13 +28,17 @@ async function saveRecoveryCodes(page: Page) {
 test('two-factor authentication: turn on, sign in with a recovery code, turn off', async ({
   page,
 }) => {
+  // It waits for the authenticator app to show a new code, which takes up to 30 seconds.
+  test.setTimeout(75_000);
   const { username } = await registerAndLogin(page);
   await page.goto('/settings/security');
   await page.getByRole('button', { name: 'Set Up TOTP' }).click();
   const secret = (await page.getByText(/^[A-Z2-7]{16,}$/).textContent())!.trim();
 
+  let code = '';
   const enable = async (password: string) => {
-    await page.getByPlaceholder('Enter 6-digit code').fill(totpCode(secret));
+    code = totpCode(secret);
+    await page.getByPlaceholder('Enter 6-digit code').fill(code);
     await page.locator('#totp-password').fill(password);
     await page.getByRole('button', { name: 'Verify' }).click();
   };
@@ -50,9 +54,23 @@ test('two-factor authentication: turn on, sign in with a recovery code, turn off
 
   await clearAuthStorage(page);
   await enterPassword(page, username);
-  await page.getByPlaceholder('000000').fill(totpCode(secret));
-  await page.getByRole('button', { name: 'Verify' }).click();
+  const enterCode = async () => {
+    await page.getByPlaceholder('000000').fill(code);
+    await page.getByRole('button', { name: 'Verify' }).click();
+  };
+  // The code that turned it on is used.
+  await enterCode();
+  await expect(page.getByText('Invalid TOTP code')).toBeVisible();
+  const used = code;
+  await expect.poll(() => (code = totpCode(secret)), { timeout: 31_000 }).not.toBe(used);
+  await enterCode();
   await expect(page).toHaveURL(/\/dashboard/);
+
+  // Someone who saw the code cannot use it again.
+  await clearAuthStorage(page);
+  await enterPassword(page, username);
+  await enterCode();
+  await expect(page.getByText('Invalid TOTP code')).toBeVisible();
 
   const recover = async (code: string) => {
     await clearAuthStorage(page);

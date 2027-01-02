@@ -160,11 +160,14 @@ describe('BunkerService', () => {
       const content = nip44.v2.encrypt(JSON.stringify(message), conversationKey);
       await (
         service as unknown as {
-          handleIncomingEvent(e: object, nsec: string, pk: string, relays: string[]): Promise<void>;
+          handleIncomingEvent(e: object, nsec: string, pk: string, relay: string): Promise<void>;
         }
-      ).handleIncomingEvent({ pubkey: client, content }, bytesToHex(signerKey), signer, [
+      ).handleIncomingEvent(
+        { pubkey: client, content },
+        bytesToHex(signerKey),
+        signer,
         'wss://relay.example.com',
-      ]);
+      );
       const calls = publish.mock.calls as unknown as [string[], { content: string }][];
       return calls.map(([, e]) => JSON.parse(nip44.v2.decrypt(e.content, conversationKey)));
     }
