@@ -41,6 +41,7 @@
     "passkeyExists": "Cet appareil possède déjà une clé d'accès pour votre compte.",
     "saveFailed": "Échec de l'enregistrement",
     "codes": {
+      "CONNECTION_EXISTS": "Cette application est déjà connectée à cette clé.",
       "CONNECTION_NOT_FOUND": "Connexion introuvable",
       "CREDENTIALS_FORMAT": "Le nom d'utilisateur doit comporter de 3 à 64 caractères et le mot de passe de 8 à 128.",
       "CURRENT_PASSWORD_INCORRECT": "Le mot de passe actuel est incorrect",
@@ -51,6 +52,7 @@
       "KEY_NOT_FOUND": "Clé introuvable",
       "PASSKEY_LOGIN_FAILED": "Impossible de se connecter avec cette clé d'accès",
       "PASSKEY_NOT_FOUND": "Clé d'accès introuvable",
+      "PASSWORD_LENGTH": "Le mot de passe doit comporter de 8 à 128 caractères.",
       "PERMISSIONS_INVALID": "Permissions non valides",
       "RECOVERY_CODE_INVALID": "Code de récupération non valide ou déjà utilisé",
       "REGISTRATION_DISABLED": "L'inscription est désactivée",

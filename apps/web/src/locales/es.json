@@ -41,6 +41,7 @@
     "passkeyExists": "Este dispositivo ya tiene una clave de acceso para tu cuenta.",
     "saveFailed": "Error al guardar",
     "codes": {
+      "CONNECTION_EXISTS": "Esta aplicación ya está conectada a esta clave.",
       "CONNECTION_NOT_FOUND": "Conexión no encontrada",
       "CREDENTIALS_FORMAT": "El nombre de usuario debe tener entre 3 y 64 caracteres y la contraseña entre 8 y 128.",
       "CURRENT_PASSWORD_INCORRECT": "La contraseña actual es incorrecta",
@@ -51,6 +52,7 @@
       "KEY_NOT_FOUND": "Clave no encontrada",
       "PASSKEY_LOGIN_FAILED": "No se pudo iniciar sesión con esta clave de acceso",
       "PASSKEY_NOT_FOUND": "Clave de acceso no encontrada",
+      "PASSWORD_LENGTH": "La contraseña debe tener entre 8 y 128 caracteres.",
       "PERMISSIONS_INVALID": "Permisos no válidos",
       "RECOVERY_CODE_INVALID": "Código de recuperación no válido o ya utilizado",
       "REGISTRATION_DISABLED": "El registro está desactivado",

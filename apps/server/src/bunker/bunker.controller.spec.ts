@@ -35,6 +35,17 @@ describe('BunkerController', () => {
       },
     );
 
+    it.each([
+      ['of another user', { nsecKeyId: 'key-1' }],
+      ['that is not text', { nsecKeyId: { not: '' } }],
+      ['that is missing', undefined],
+    ])('answers 404 to a key %s', async (_name, body) => {
+      await expect(
+        controller.generateBunkerUri({ user: { sub: 'user-2' } } as never, body),
+      ).rejects.toThrow(NotFoundException);
+      expect(registerPendingSecret).not.toHaveBeenCalled();
+    });
+
     it('answers 400 to an invalid list instead of granting the defaults', async () => {
       await expect(generate([{ method: 'unknown' }])).rejects.toThrow(BadRequestException);
       expect(registerPendingSecret).not.toHaveBeenCalled();

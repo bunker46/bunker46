@@ -4,6 +4,29 @@ import { LoggingController } from './logging.controller.js';
 import type { LoggingService } from './logging.service.js';
 import type { StatsService } from './stats.service.js';
 
+describe('LoggingController pages', () => {
+  const req = { user: { sub: 'user-1' } } as never;
+
+  it.each([
+    [undefined, undefined, 1, 20],
+    ['2', '50', 2, 50],
+    ['1', '100000000', 1, 100],
+    ['-1', '-5', 1, 20],
+    ['0', 'abc', 1, 20],
+    ['9'.repeat(40), '10', 1_000_000, 10],
+  ])('reads page %s and limit %s', async (page, limit, expectedPage, expectedLimit) => {
+    const getLogsForConnection = vi.fn();
+    const controller = new LoggingController({ getLogsForConnection } as never, {} as never);
+    await controller.getConnectionLogs(req, 'conn-1', page, limit);
+    expect(getLogsForConnection).toHaveBeenCalledWith(
+      'conn-1',
+      'user-1',
+      expectedPage,
+      expectedLimit,
+    );
+  });
+});
+
 describe('LoggingController periods', () => {
   const req = { user: { sub: 'user-1' } } as never;
   const getDashboardStats = vi.fn();

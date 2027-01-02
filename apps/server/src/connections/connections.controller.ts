@@ -29,6 +29,7 @@ import {
   type PermissionDescriptor,
 } from '@bunker46/shared-types';
 import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 
 type AuthReq = FastifyRequest & { user: { sub: string } };
 
@@ -43,6 +44,45 @@ function parseKeyLabel(label: unknown): string {
   }
   return trimmed;
 }
+
+/** Validate an untrusted body. Throws a 400 that names the first thing that is wrong. */
+function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const [issue] = parsed.error.issues;
+  const field = issue?.path.join('.');
+  throw new BadRequestException(field ? `${field}: ${issue?.message}` : 'Invalid request');
+}
+
+/** Untrusted permissions: an empty list is a valid choice, anything that is not a list is not. */
+function parsePermissions(permissions: unknown): PermissionDescriptor[] {
+  const parsed = PermissionDescriptorsSchema.safeParse(permissions);
+  if (!parsed.success)
+    throw withCode(new BadRequestException('Invalid permissions'), 'PERMISSIONS_INVALID');
+  return parsed.data;
+}
+
+const CreateConnectionSchema = z.object({
+  nsecKeyId: z.string(),
+  clientPubkey: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/i, 'must be 64 hex characters')
+    .transform((pubkey) => pubkey.toLowerCase()),
+  name: z.string().optional(),
+  logoUrl: z.string().optional(),
+  /** Checked separately, for an error that says what is wrong with a relay. */
+  relays: z.array(z.string()).nullish(),
+  secret: z.string().optional(),
+  remotePubkey: z.string().optional(),
+  /** Permissions the operator confirmed. These are granted. Checked separately. */
+  permissions: z.unknown().optional(),
+  /** Permissions the app asks for. Without `permissions` they await the operator's approval. */
+  perms: z.string().optional(),
+  type: z.enum(['nostrconnect', 'bunker']).optional(),
+});
+
+const StatusSchema = z.object({ status: z.enum(['ACTIVE', 'REVOKED']) });
+const LoggingSchema = z.object({ enabled: z.boolean() });
 
 @ApiTags('connections')
 @ApiBearerAuth()
@@ -105,31 +145,10 @@ export class ConnectionsController {
   }
 
   @Post()
-  async create(
-    @Req() req: AuthReq,
-    @Body()
-    body: {
-      nsecKeyId: string;
-      clientPubkey: string;
-      name?: string;
-      logoUrl?: string;
-      relays?: string[];
-      secret?: string;
-      remotePubkey?: string;
-      /** Permissions the operator confirmed. These are granted. */
-      permissions?: unknown;
-      /** Permissions the app asks for. Without `permissions` they await the operator's approval. */
-      perms?: string;
-      type?: 'nostrconnect' | 'bunker';
-    },
-  ) {
-    let permissions: PermissionDescriptor[] | undefined;
-    if (body.permissions !== undefined) {
-      const parsed = PermissionDescriptorsSchema.safeParse(body.permissions);
-      if (!parsed.success)
-        throw withCode(new BadRequestException('Invalid permissions'), 'PERMISSIONS_INVALID');
-      permissions = parsed.data;
-    }
+  async create(@Req() req: AuthReq, @Body() rawBody: unknown) {
+    const body = parseBody(CreateConnectionSchema, rawBody);
+    const permissions =
+      body.permissions === undefined ? undefined : parsePermissions(body.permissions);
     let validatedRelays: string[] | undefined;
     if (body.relays != null && body.relays.length > 0) {
       const parsed = SafeRelayUrlsSchema.safeParse(body.relays);
@@ -147,13 +166,13 @@ export class ConnectionsController {
       req.user.sub,
       body.nsecKeyId,
       body.clientPubkey,
-      { ...body, relays: validatedRelays ?? body.relays },
+      { ...body, relays: validatedRelays },
       permissions,
     );
 
     // `perms` comes from the app's nostrconnect:// URI, so like the perms of a connect request it is a
     // request, not a grant.
-    if (!permissions && typeof body.perms === 'string') {
+    if (!permissions && body.perms !== undefined) {
       await this.connectionsService.requestPermissions(conn.id, parsePermissionList(body.perms));
     }
 
@@ -165,7 +184,7 @@ export class ConnectionsController {
         req.user.sub,
         body.clientPubkey,
         body.secret,
-        validatedRelays ?? body.relays ?? [],
+        validatedRelays ?? [],
       );
       await this.connectionsService.updateConnectionStatus(conn.id, 'ACTIVE');
     }
@@ -177,10 +196,11 @@ export class ConnectionsController {
   async setPermissions(
     @Req() req: AuthReq,
     @Param('id') id: string,
-    @Body() body: { permissions: PermissionDescriptor[] },
+    @Body() body?: { permissions?: unknown },
   ) {
+    const permissions = parsePermissions(body?.permissions);
     await this.connectionsService.getConnection(id, req.user.sub);
-    await this.connectionsService.setPermissions(id, body.permissions);
+    await this.connectionsService.setPermissions(id, permissions);
     return { success: true };
   }
 
@@ -227,31 +247,27 @@ export class ConnectionsController {
   async denyPermissionRequests(
     @Req() req: AuthReq,
     @Param('id') id: string,
-    @Body() body: { permissions?: PermissionDescriptor[] },
+    @Body() body?: { permissions?: unknown },
   ) {
-    await this.connectionsService.denyRequests(id, req.user.sub, body?.permissions);
+    const permissions =
+      body?.permissions === undefined ? undefined : parsePermissions(body.permissions);
+    await this.connectionsService.denyRequests(id, req.user.sub, permissions);
     return { success: true };
   }
 
   @Patch(':id/status')
-  async updateStatus(
-    @Req() req: AuthReq,
-    @Param('id') id: string,
-    @Body() body: { status: 'ACTIVE' | 'REVOKED' },
-  ) {
+  async updateStatus(@Req() req: AuthReq, @Param('id') id: string, @Body() body: unknown) {
+    const { status } = parseBody(StatusSchema, body);
     await this.connectionsService.getConnection(id, req.user.sub);
-    const conn = await this.connectionsService.updateConnectionStatus(id, body.status);
+    const conn = await this.connectionsService.updateConnectionStatus(id, status);
     await this.bunkerService.syncUser(req.user.sub);
     return conn;
   }
 
   @Patch(':id/logging')
-  async toggleLogging(
-    @Req() req: AuthReq,
-    @Param('id') id: string,
-    @Body() body: { enabled: boolean },
-  ) {
-    return this.connectionsService.toggleLogging(id, req.user.sub, body.enabled);
+  async toggleLogging(@Req() req: AuthReq, @Param('id') id: string, @Body() body: unknown) {
+    const { enabled } = parseBody(LoggingSchema, body);
+    return this.connectionsService.toggleLogging(id, req.user.sub, enabled);
   }
 
   @Delete(':id')

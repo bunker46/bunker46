@@ -22,6 +22,14 @@ function parsePeriodRequest(range?: string, from?: string, to?: string): PeriodR
   return { range: DASHBOARD_PRESETS.find((r) => r === range) ?? '7d' };
 }
 
+/** A number from the query string, or the default for anything that is not a positive number. */
+function positiveInt(value: string | undefined, fallback: number, max: number): number {
+  const number = Number.parseInt(value ?? '', 10);
+  return number > 0 ? Math.min(number, max) : fallback;
+}
+const MAX_PAGE = 1_000_000;
+const MAX_LIMIT = 100;
+
 @ApiTags('logging')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, TotpVerifiedGuard)
@@ -42,8 +50,8 @@ export class LoggingController {
     return this.loggingService.getLogsForConnection(
       id,
       req.user.sub,
-      page ? parseInt(page, 10) : 1,
-      limit ? parseInt(limit, 10) : 20,
+      positiveInt(page, 1, MAX_PAGE),
+      positiveInt(limit, 20, MAX_LIMIT),
     );
   }
 
@@ -79,8 +87,8 @@ export class LoggingController {
   ) {
     return this.loggingService.getDashboardActivity(
       req.user.sub,
-      page ? parseInt(page, 10) : 1,
-      limit ? Math.min(parseInt(limit, 10) || 15, 100) : 15,
+      positiveInt(page, 1, MAX_PAGE),
+      positiveInt(limit, 15, MAX_LIMIT),
       connection || undefined,
       method || undefined,
       // Without a range, the feed is not limited to a period.

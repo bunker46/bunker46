@@ -56,11 +56,12 @@ export class BunkerController {
   ) {}
 
   @Post('parse-uri')
-  async parseUri(@Body() body: { uri: string }) {
-    const bunker = this.uriService.parseBunkerUri(body.uri);
+  async parseUri(@Body() body?: { uri?: unknown }) {
+    const uri = typeof body?.uri === 'string' ? body.uri : '';
+    const bunker = this.uriService.parseBunkerUri(uri);
     if (bunker) return { type: 'bunker', ...bunker };
 
-    const nostrConnect = this.uriService.parseNostrConnectUri(body.uri);
+    const nostrConnect = this.uriService.parseNostrConnectUri(uri);
     if (nostrConnect) return { type: 'nostrconnect', ...nostrConnect };
 
     return {
@@ -73,11 +74,14 @@ export class BunkerController {
   @Post('generate-bunker-uri')
   async generateBunkerUri(
     @Req() req: AuthReq,
-    @Body() body: { nsecKeyId: string; name?: string; permissions?: unknown },
+    @Body() body?: { nsecKeyId?: unknown; name?: unknown; permissions?: unknown },
   ) {
-    const key = await this.prisma.nsecKey.findUnique({ where: { id: body.nsecKeyId } });
-    if (!key || key.userId !== req.user.sub) {
-      throw new Error('Key not found');
+    const key =
+      typeof body?.nsecKeyId === 'string'
+        ? await this.prisma.nsecKey.findUnique({ where: { id: body.nsecKeyId } })
+        : null;
+    if (!body || !key || key.userId !== req.user.sub) {
+      throw withCode(new NotFoundException('Key not found'), 'KEY_NOT_FOUND');
     }
 
     // Operator-chosen permission seed. An empty list means that the connection may do nothing; only an
@@ -95,8 +99,8 @@ export class BunkerController {
 
     this.bunkerService.registerPendingSecret(key.publicKey, secret, {
       userId: req.user.sub,
-      nsecKeyId: body.nsecKeyId,
-      name: body.name || 'Bunker46',
+      nsecKeyId: key.id,
+      name: (typeof body.name === 'string' && body.name) || 'Bunker46',
       permissions,
     });
 
@@ -134,7 +138,7 @@ export class BunkerController {
 
   @Post('relays')
   async setRelays(@Req() req: AuthReq, @Body() body: { relays: string[] }) {
-    const parsed = SafeRelayUrlsSchema.safeParse(body.relays ?? []);
+    const parsed = SafeRelayUrlsSchema.safeParse(body?.relays ?? []);
     if (!parsed.success) {
       throw withCode(
         new BadRequestException(

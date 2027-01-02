@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
 import * as nip44 from 'nostr-tools/nip44';
 import { finalizeEvent, verifyEvent } from 'nostr-tools/pure';
 import { BunkerService } from './bunker.service.js';
@@ -67,14 +68,14 @@ describe('BunkerService relay connections', () => {
     });
   const runWatchdog = () => (service as unknown as { checkConnections(): void }).checkConnections();
 
-  function ping(signer: string, client = makeKey(), ageSeconds = 0) {
+  function ping(signer: string, client = makeKey(), ageSeconds = 0, id = '1') {
     const key = nip44.v2.utils.getConversationKey(client.sk, signer);
     return finalizeEvent(
       {
         kind: 24133,
         created_at: Math.floor(Date.now() / 1000) - ageSeconds,
         tags: [['p', signer]],
-        content: nip44.v2.encrypt(JSON.stringify({ id: '1', method: 'ping', params: [] }), key),
+        content: nip44.v2.encrypt(JSON.stringify({ id, method: 'ping', params: [] }), key),
       },
       client.sk,
     );
@@ -310,6 +311,11 @@ describe('BunkerService relay connections', () => {
       service.startListeningForKey(signer.pubkey, signer.hex, []);
       await subscribed(signer.pubkey);
       await vi.waitFor(() => expect(second.subscriptions(signer.pubkey)).toHaveLength(1));
+      handleRequest.mockResolvedValue({
+        id: '1',
+        result: 'pong',
+        replyRelays: [relay.url, second.url],
+      });
       const event = ping(signer.pubkey);
       relay.deliver(event);
       second.deliver(event);
@@ -322,6 +328,43 @@ describe('BunkerService relay connections', () => {
       await service.onModuleDestroy();
       await second.close();
     }
+  });
+
+  it('answers where the request came from and on the relays of the connection, nowhere else', async () => {
+    const second = await TestRelay.start(false);
+    const other = await TestRelay.start(false);
+    try {
+      await start(false, [second.url, other.url]);
+      const signer = makeKey();
+      service.startListeningForKey(signer.pubkey, signer.hex, []);
+      await subscribed(signer.pubkey);
+      const answered = () => [relay, second, other].map((r) => r.published.length);
+
+      // As for a client without a connection.
+      relay.deliver(ping(signer.pubkey));
+      await vi.waitFor(() => expect(answered()).toEqual([1, 0, 0]));
+
+      handleRequest.mockResolvedValue({ id: '2', result: 'pong', replyRelays: [second.url] });
+      relay.deliver(ping(signer.pubkey));
+      await vi.waitFor(() => expect(answered()).toEqual([2, 1, 0]));
+    } finally {
+      await service.onModuleDestroy();
+      await Promise.all([second.close(), other.close()]);
+    }
+  });
+
+  it('does not let a client write its own lines in the log', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await start(false);
+    const signer = makeKey();
+    service.startListeningForKey(signer.pubkey, signer.hex, []);
+    await subscribed(signer.pubkey);
+    relay.deliver(ping(signer.pubkey, makeKey(), 0, 'x)\nfake line'));
+    await vi.waitFor(() => expect(relay.published).toHaveLength(1));
+    const lines = log.mock.calls.map(([line]) => String(line));
+    expect(lines).toContainEqual(expect.stringContaining('(id: x)?fake line)'));
+    expect(lines.join('')).not.toContain('\n');
+    log.mockRestore();
   });
 
   describe('applying stored changes', () => {

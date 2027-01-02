@@ -50,9 +50,19 @@ test('two-factor authentication: turn on, sign in with a recovery code, turn off
 
   await clearAuthStorage(page);
   await enterPassword(page, username);
-  await page.getByPlaceholder('000000').fill(totpCode(secret));
-  await page.getByRole('button', { name: 'Verify' }).click();
+  const code = totpCode(secret);
+  const enterCode = async () => {
+    await page.getByPlaceholder('000000').fill(code);
+    await page.getByRole('button', { name: 'Verify' }).click();
+  };
+  await enterCode();
   await expect(page).toHaveURL(/\/dashboard/);
+
+  // Someone who saw the code cannot use it again.
+  await clearAuthStorage(page);
+  await enterPassword(page, username);
+  await enterCode();
+  await expect(page.getByText('Invalid TOTP code')).toBeVisible();
 
   const recover = async (code: string) => {
     await clearAuthStorage(page);

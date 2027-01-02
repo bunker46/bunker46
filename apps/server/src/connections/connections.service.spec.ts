@@ -4,6 +4,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { withCode } from '../common/with-code.js';
 import { ConnectionsService } from './connections.service.js';
+import { Prisma } from '@/generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { EncryptionService } from '../common/crypto/encryption.service.js';
 import type { EventsService } from '../events/events.service.js';
@@ -33,6 +34,7 @@ describe('ConnectionsService', () => {
         findFirst: vi.fn().mockResolvedValue(null),
         update: vi.fn().mockResolvedValue({}),
         delete: vi.fn().mockResolvedValue(undefined),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         count: vi.fn().mockResolvedValue(0),
       },
       connectionPermission: {
@@ -69,6 +71,8 @@ describe('ConnectionsService', () => {
       expect(encryption.encrypt).toHaveBeenCalledWith(nsecHex);
       expect(prisma.nsecKey?.create).toHaveBeenCalledWith({
         data: { userId: 'user-1', publicKey, encryptedNsec: 'encrypted', label: 'Label' },
+        // Never the encrypted secret key.
+        select: { id: true, publicKey: true, label: true, createdAt: true },
       });
       expect(result).toMatchObject({ id: 'key-1', publicKey: 'pub' });
     });
@@ -84,6 +88,8 @@ describe('ConnectionsService', () => {
       await service.addNsecKey('user-1', nsecHex, publicKey.toUpperCase(), 'Label');
       expect(prisma.nsecKey?.create).toHaveBeenCalledWith({
         data: { userId: 'user-1', publicKey, encryptedNsec: 'encrypted', label: 'Label' },
+        // Never the encrypted secret key.
+        select: { id: true, publicKey: true, label: true, createdAt: true },
       });
     });
 
@@ -177,6 +183,28 @@ describe('ConnectionsService', () => {
       expect(seedArg.data.every((p) => p.method === 'sign_event')).toBe(true);
       expect(seedArg.data.map((p) => p.kind)).toEqual(expect.arrayContaining([0, 1, 3, 4, 7]));
       expect(eventsService.publishUserActivity).toHaveBeenCalledWith('user-1');
+    });
+
+    it('replaces a revoked connection of the same client and key, and only that', async () => {
+      vi.mocked(prisma.nsecKey!.findFirst!).mockResolvedValue({ id: 'key-1' } as never);
+      await service.createConnection('user-1', 'key-1', 'client-pub', {});
+      expect(prisma.bunkerConnection?.deleteMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          clientPubkey: 'client-pub',
+          nsecKeyId: 'key-1',
+          status: { in: ['REVOKED', 'EXPIRED'] },
+        },
+      });
+    });
+
+    it('answers 409 when the client is already connected to the key', async () => {
+      vi.mocked(prisma.nsecKey!.findFirst!).mockResolvedValue({ id: 'key-1' } as never);
+      vi.mocked(prisma.bunkerConnection!.create!).mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('', { code: 'P2002', clientVersion: '' }),
+      );
+      await expect(
+        service.createConnection('user-1', 'key-1', 'client-pub', {}),
+      ).rejects.toMatchObject({ status: 409, response: { code: 'CONNECTION_EXISTS' } });
     });
 
     it('seeds the operator-chosen permissions (granted) instead of the defaults when provided', async () => {
@@ -521,6 +549,30 @@ describe('ConnectionsService', () => {
         service.requestPermissions('conn-1', [{ method: 'nip44_encrypt' }]),
       ).resolves.toBe(0);
       expect(prisma.connectionPermission?.createMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps at most 100 requests waiting, whatever was granted', async () => {
+      const row = (kind: number, allowed: boolean) => ({ method: 'sign_event', kind, allowed });
+      const requested = Array.from({ length: 4500 }, (_, i) => ({
+        method: 'sign_event' as const,
+        kind: 1000 + i,
+      }));
+      const existing = (pending: number) =>
+        vi
+          .mocked(prisma.connectionPermission!.findMany!)
+          .mockResolvedValue([
+            row(0, true),
+            ...Array.from({ length: pending }, (_, i) => row(1 + i, false)),
+          ] as never);
+
+      existing(98);
+      await service.requestPermissions('conn-1', requested);
+      const [stored] = vi.mocked(prisma.connectionPermission!.createMany!).mock.calls[0]!;
+      expect(stored!.data).toHaveLength(2);
+
+      existing(100);
+      await expect(service.requestPermissions('conn-1', requested)).resolves.toBe(0);
+      expect(prisma.connectionPermission?.createMany).toHaveBeenCalledOnce();
     });
 
     it('returns how many requests the database recorded', async () => {

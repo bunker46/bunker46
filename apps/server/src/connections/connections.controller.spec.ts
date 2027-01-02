@@ -36,7 +36,7 @@ describe('ConnectionsController', () => {
     };
     const controller = new ConnectionsController(service as never, { syncUser: vi.fn() } as never);
     const create = (body: { permissions?: unknown; perms?: string }) =>
-      controller.create(req, { nsecKeyId: 'key-1', clientPubkey: 'client', ...body });
+      controller.create(req, { nsecKeyId: 'key-1', clientPubkey: 'a'.repeat(64), ...body });
     const seed = () => service.createConnection.mock.calls[0]?.[4];
 
     beforeEach(() => vi.clearAllMocks());
@@ -85,6 +85,80 @@ describe('ConnectionsController', () => {
         expect(service.approveRequests).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('invalid requests', () => {
+    const req = { user: { sub: 'user-1' } } as never;
+    const service = {
+      createConnection: vi.fn().mockResolvedValue({ id: 'conn-1' }),
+      getConnection: vi.fn(),
+      updateConnectionStatus: vi.fn(),
+      setPermissions: vi.fn(),
+      toggleLogging: vi.fn(),
+      denyRequests: vi.fn(),
+    };
+    const controller = new ConnectionsController(service as never, { syncUser: vi.fn() } as never);
+    const clientPubkey = 'AB'.repeat(32);
+
+    beforeEach(() => vi.clearAllMocks());
+
+    it.each([
+      undefined,
+      {},
+      { nsecKeyId: 'key-1' },
+      { nsecKeyId: 'key-1', clientPubkey: 'zzz' },
+      { nsecKeyId: { not: '' }, clientPubkey },
+      { nsecKeyId: 'key-1', clientPubkey, name: {} },
+      { nsecKeyId: 'key-1', clientPubkey, relays: 'wss://relay.example.com' },
+      { nsecKeyId: 'key-1', clientPubkey, relays: ['ws://relay.example.com'] },
+    ])('should answer 400 to creating a connection with %j', async (body) => {
+      await expect(controller.create(req, body)).rejects.toThrow(BadRequestException);
+      expect(service.createConnection).not.toHaveBeenCalled();
+    });
+
+    it('should store the public key of a client in lowercase', async () => {
+      await controller.create(req, { nsecKeyId: 'key-1', clientPubkey });
+      expect(service.createConnection.mock.calls[0]?.[2]).toBe('ab'.repeat(32));
+    });
+
+    it.each([undefined, {}, { status: 'PENDING' }, { status: 'nope' }])(
+      'should answer 400 to the status %j',
+      async (body) => {
+        await expect(controller.updateStatus(req, 'conn-1', body)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(service.updateConnectionStatus).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([undefined, {}, { enabled: 'true' }])(
+      'should answer 400 to the logging setting %j',
+      async (body) => {
+        await expect(controller.toggleLogging(req, 'conn-1', body)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(service.toggleLogging).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([undefined, {}, { permissions: [{ method: 'nope', kind: -5 }] }])(
+      'should answer 400 to setting the permissions %j',
+      async (body) => {
+        await expect(controller.setPermissions(req, 'conn-1', body)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(service.setPermissions).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should deny all requests without a list, and none with an invalid one', async () => {
+      await controller.denyPermissionRequests(req, 'conn-1');
+      expect(service.denyRequests).toHaveBeenCalledExactlyOnceWith('conn-1', 'user-1', undefined);
+      await expect(
+        controller.denyPermissionRequests(req, 'conn-1', { permissions: 'x' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.denyRequests).toHaveBeenCalledOnce();
+    });
   });
 
   describe('key labels', () => {
