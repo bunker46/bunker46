@@ -1,11 +1,12 @@
 # Umbrel package
 
-`bunker46/` is the package for the [Umbrel App Store](https://github.com/getumbrel/umbrel-apps). It is
-not submitted yet. See [issue 28](https://github.com/bunker46/bunker46/issues/28).
+`bunker46/` is the package for the [Umbrel App Store](https://github.com/getumbrel/umbrel-apps). It was
+submitted in [getumbrel/umbrel-apps#6998](https://github.com/getumbrel/umbrel-apps/pull/6998) and waits
+for review.
 
 ## Before submitting
 
-The package uses version 0.2.3. Do not use a version older than 0.2.2: those ignore `API_UPSTREAM` and
+The package uses version 0.3.1. Do not use a version older than 0.2.2: those ignore `API_UPSTREAM` and
 could send logins to another app on the Umbrel, and they limit almost every route to 10 requests per
 minute.
 
@@ -14,7 +15,7 @@ minute.
 
    ```bash
    for app in server web; do
-     docker buildx imagetools inspect ghcr.io/bunker46/bunker46-$app:0.2.3 | grep '^Digest'
+     docker buildx imagetools inspect ghcr.io/bunker46/bunker46-$app:0.3.1 | grep '^Digest'
    done
    ```
 
