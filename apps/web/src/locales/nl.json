@@ -41,6 +41,7 @@
     "passkeyExists": "Dit apparaat heeft al een passkey voor je account.",
     "saveFailed": "Opslaan mislukt",
     "codes": {
+      "CONNECTION_EXISTS": "Deze app is al met deze sleutel verbonden.",
       "CONNECTION_NOT_FOUND": "Verbinding niet gevonden",
       "CREDENTIALS_FORMAT": "De gebruikersnaam moet 3 tot 64 tekens hebben en het wachtwoord 8 tot 128.",
       "CURRENT_PASSWORD_INCORRECT": "Het huidige wachtwoord is onjuist",
@@ -51,6 +52,7 @@
       "KEY_NOT_FOUND": "Sleutel niet gevonden",
       "PASSKEY_LOGIN_FAILED": "Inloggen met deze passkey is niet gelukt",
       "PASSKEY_NOT_FOUND": "Passkey niet gevonden",
+      "PASSWORD_LENGTH": "Het wachtwoord moet 8 tot 128 tekens hebben.",
       "PERMISSIONS_INVALID": "Ongeldige machtigingen",
       "RECOVERY_CODE_INVALID": "Ongeldige of al gebruikte herstelcode",
       "REGISTRATION_DISABLED": "Registreren is uitgeschakeld",

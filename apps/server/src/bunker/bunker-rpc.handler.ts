@@ -3,6 +3,7 @@ import { ConnectionsService } from '../connections/connections.service.js';
 import { LoggingService } from '../logging/logging.service.js';
 import { EventsService } from '../events/events.service.js';
 import { EncryptionService } from '../common/crypto/encryption.service.js';
+import { logSafe } from '../common/log-safe.js';
 import {
   checkPermission,
   isEventKind,
@@ -20,8 +21,13 @@ type PendingSecretResult = {
   permissions?: PermissionDescriptor[];
 };
 
-/** The response to send, plus work that must wait until it has been sent (never serialized). */
-export type Nip46HandlerResult = Nip46Response & { afterReply?: () => Promise<void> };
+/** The response to send, plus what is needed to send it (never serialized). */
+export type Nip46HandlerResult = Nip46Response & {
+  /** The relays of the client's connection. Absent for a client without one. */
+  replyRelays?: string[];
+  /** Work that must wait until the response has been sent. */
+  afterReply?: () => Promise<void>;
+};
 
 /** Method names are client-supplied free text: make them safe for log lines and the activity log. */
 export function sanitizeMethodName(method: string): string {
@@ -138,12 +144,12 @@ export class BunkerRpcHandler {
                 const recorded = await this.connections.requestPermissions(connection.id, parsed);
                 if (recorded > 0) {
                   this.logger.log(
-                    `Recorded ${recorded} pending permission request(s) from connect for ${clientPubkey.slice(0, 12)}...: ${connectPerms}`,
+                    `Recorded ${recorded} pending permission request(s) from connect for ${clientPubkey.slice(0, 12)}...: ${logSafe(connectPerms)}`,
                   );
                 }
               }
             } catch {
-              this.logger.warn(`Failed to parse perms from connect: ${connectPerms}`);
+              this.logger.warn(`Failed to parse perms from connect: ${logSafe(connectPerms)}`);
             }
           }
 
@@ -184,7 +190,7 @@ export class BunkerRpcHandler {
           eventKind = kind;
 
           this.logger.log(
-            `sign_event kind:${eventKind} from ${clientPubkey.slice(0, 12)}... (conn: ${connection.name})`,
+            `sign_event kind:${eventKind} from ${clientPubkey.slice(0, 12)}... (conn: ${logSafe(connection.name)})`,
           );
 
           // Default-deny: every capability method (sign_event, nip04/nip44 encrypt/decrypt) requires
@@ -263,8 +269,7 @@ export class BunkerRpcHandler {
         case 'switch_relays': {
           // A bunker:// connection has no relays of its own: its client knows only those that were in
           // the URI. Answering with the current ones lets it follow when the user changes them.
-          const relays =
-            (await this.relayLookup?.(connection.userId, connection.relays)) ?? connection.relays;
+          const relays = (await this.relaysFor(connection)) ?? connection.relays;
           result = relays.length > 0 ? JSON.stringify(relays) : 'null';
           break;
         }
@@ -288,7 +293,7 @@ export class BunkerRpcHandler {
       }
     } catch (err) {
       error = err instanceof Error ? err.message : 'Internal error';
-      this.logger.error(`RPC error for ${methodName}: ${error}`);
+      this.logger.error(`RPC error for ${methodName}: ${logSafe(error)}`);
     }
 
     const durationMs = Date.now() - start;
@@ -320,7 +325,12 @@ export class BunkerRpcHandler {
     });
     await this.eventsService.publishUserActivity(connection.userId);
 
-    return { id: request.id, result, error, afterReply };
+    const replyRelays = await this.relaysFor(connection);
+    return { id: request.id, result, error, replyRelays, afterReply };
+  }
+
+  private async relaysFor(connection: { userId: string; relays: string[] }) {
+    return this.relayLookup?.(connection.userId, connection.relays);
   }
 
   private async handleNewConnect(

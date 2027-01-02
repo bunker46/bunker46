@@ -183,3 +183,37 @@ test('should open the form for a nostrconnect:// link after signing in or regist
   await page.getByRole('button', { name: 'Create Account' }).click();
   await expect(uriInput).toHaveValue(uri);
 });
+
+test('should pair an app again after its connection was revoked, without the old permissions', async ({
+  page,
+  request,
+}) => {
+  const { key } = await setUp(page, request);
+  const client = getPublicKey(generateSecretKey());
+  const pair = async (perms: string) => {
+    const uri = `nostrconnect://${client}?relay=wss://relay.invalid&secret=s&name=Again&perms=${perms}`;
+    await page.goto(`/connections?import=${encodeURIComponent(uri)}`);
+    await page.getByRole('combobox').first().selectOption(key.id);
+    const created = page.waitForResponse(
+      (res) => res.url().endsWith('/api/connections') && res.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'Create Connection' }).click();
+    return (await created).json();
+  };
+
+  const first = await pair('nip44_decrypt');
+  await pair('sign_event:1');
+  await expect(page.getByText('This app is already connected to this key.')).toBeVisible();
+
+  await page.goto(`/connections/${first.id}`);
+  await page.getByRole('button', { name: 'Revoke Connection' }).click();
+  await expect(page.getByText('REVOKED', { exact: true })).toBeVisible();
+
+  const second = await pair('sign_event:1');
+  expect(second.id).not.toBe(first.id);
+  expect(second.permissions).toEqual([
+    expect.objectContaining({ method: 'sign_event', kind: 1, allowed: true }),
+  ]);
+  await page.goto('/connections');
+  await expect(page.getByText('Again', { exact: true })).toHaveCount(1);
+});

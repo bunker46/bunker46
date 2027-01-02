@@ -17,6 +17,7 @@ import { UsersService } from './users.service.js';
 import { CREDENTIALS_LIMIT } from '../common/rate-limits.js';
 import { withCode } from '../common/with-code.js';
 import {
+  PasswordSchema,
   UpdateUserSettingsSchema,
   type UserProfileDto,
   type UserSettingsDto,
@@ -52,13 +53,21 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   async changePassword(
     @Req() req: FastifyRequest & { user: { sub: string; sessionId?: string } },
-    @Body() body: { currentPassword: string; newPassword: string },
+    @Body() body?: { currentPassword?: unknown; newPassword?: unknown },
   ) {
+    // The sign-in form refuses other passwords, so one that gets through here would lock the user out.
+    const newPassword = PasswordSchema.safeParse(body?.newPassword);
+    if (!newPassword.success) {
+      throw withCode(
+        new BadRequestException('The password must have 8 to 128 characters'),
+        'PASSWORD_LENGTH',
+      );
+    }
     // Pass the current session id so it is kept while all other sessions are revoked (H1).
     await this.usersService.updatePassword(
       req.user.sub,
-      body.currentPassword,
-      body.newPassword,
+      body?.currentPassword,
+      newPassword.data,
       req.user.sessionId,
     );
     return { success: true };

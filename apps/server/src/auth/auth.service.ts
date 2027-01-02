@@ -138,7 +138,7 @@ export class AuthService {
 
   async verifyTotp(
     userId: string,
-    code: string,
+    code: unknown,
     sessionContext?: { ipAddress?: string; userAgent?: string },
   ) {
     const user = await this.usersService.findById(userId);

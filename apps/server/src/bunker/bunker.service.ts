@@ -24,6 +24,7 @@ import {
 import { NOSTR_CONSTANTS, NOSTR_DEFAULT_RELAYS_INJECTION_TOKEN } from '@bunker46/config';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { EncryptionService } from '../common/crypto/encryption.service.js';
+import { logSafe } from '../common/log-safe.js';
 import { RelayPool } from './relay-pool.js';
 import { RelayStatusService, type RelayCheck } from './relay-status.service.js';
 import { normalizeURL } from 'nostr-tools/utils';
@@ -414,12 +415,7 @@ export class BunkerService implements OnModuleInit, OnModuleDestroy {
             listener.seen.delete(oldest!);
           }
           try {
-            await this.handleIncomingEvent(
-              event,
-              listener.nsecHex,
-              signerPubkeyHex,
-              listener.relays,
-            );
+            await this.handleIncomingEvent(event, listener.nsecHex, signerPubkeyHex, url);
           } catch (err) {
             this.logger.error(`Error handling NIP-46 event: ${err}`);
           }
@@ -468,11 +464,16 @@ export class BunkerService implements OnModuleInit, OnModuleDestroy {
     return this.activeListeners.size;
   }
 
+  /**
+   * Handle a request that was delivered by `relay`. The answer goes back there and, when the client has
+   * a connection, to the relays of that connection. Never to all relays of the signer key: those of
+   * other connections are none of this client's business, nor is this client theirs.
+   */
   private async handleIncomingEvent(
     event: { pubkey: string; content: string },
     signerNsecHex: string,
     signerPubkeyHex: string,
-    relays: string[],
+    relay: string,
   ) {
     const signerSecretKey = hexToBytes(signerNsecHex);
     const clientPubkey = event.pubkey;
@@ -505,20 +506,30 @@ export class BunkerService implements OnModuleInit, OnModuleDestroy {
       // answering a stray response (id, no method) could make two signers reply to each other forever.
       const { id, method } = (payload ?? {}) as { id?: unknown; method?: unknown };
       if (typeof id === 'string' && typeof method === 'string') {
-        await this.sendResponse(clientPubkey, signerSecretKey, relays, sanitizeMethodName(method), {
-          id,
-          error: 'Invalid request: params must be an array of strings',
-        });
+        await this.sendResponse(
+          clientPubkey,
+          signerSecretKey,
+          [relay],
+          sanitizeMethodName(method),
+          {
+            id,
+            error: 'Invalid request: params must be an array of strings',
+          },
+        );
       }
       return;
     }
 
     const methodName = sanitizeMethodName(parsed.data.method);
     this.logger.log(
-      `NIP-46 ${methodName} from ${clientPubkey.slice(0, 12)}... (id: ${parsed.data.id})`,
+      `NIP-46 ${methodName} from ${clientPubkey.slice(0, 12)}... (id: ${logSafe(parsed.data.id, 64)})`,
     );
 
-    const { afterReply, ...response } = await this.rpcHandler.handleRequest(
+    const {
+      afterReply,
+      replyRelays = [],
+      ...response
+    } = await this.rpcHandler.handleRequest(
       clientPubkey,
       signerPubkeyHex,
       parsed.data,
@@ -541,7 +552,13 @@ export class BunkerService implements OnModuleInit, OnModuleDestroy {
       (nsec) => getPublicKey(hexToBytes(nsec)),
     );
 
-    await this.sendResponse(clientPubkey, signerSecretKey, relays, methodName, response);
+    await this.sendResponse(
+      clientPubkey,
+      signerSecretKey,
+      [relay, ...replyRelays],
+      methodName,
+      response,
+    );
     if (afterReply) {
       await afterReply();
       // The connection may be gone, and with it the need for its relays.

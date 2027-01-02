@@ -69,6 +69,7 @@ export interface ActivityLogEntry {
 
 /** Errors that the web interface shows in the user's language. */
 export const API_ERROR_CODES = [
+  'CONNECTION_EXISTS',
   'CONNECTION_NOT_FOUND',
   'CREDENTIALS_FORMAT',
   'CURRENT_PASSWORD_INCORRECT',
@@ -79,6 +80,7 @@ export const API_ERROR_CODES = [
   'KEY_NOT_FOUND',
   'PASSKEY_LOGIN_FAILED',
   'PASSKEY_NOT_FOUND',
+  'PASSWORD_LENGTH',
   'PERMISSIONS_INVALID',
   'RECOVERY_CODE_INVALID',
   'REGISTRATION_DISABLED',

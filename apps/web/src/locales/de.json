@@ -41,6 +41,7 @@
     "passkeyExists": "Dieses Gerät hat bereits einen Passkey für Ihr Konto.",
     "saveFailed": "Speichern fehlgeschlagen",
     "codes": {
+      "CONNECTION_EXISTS": "Diese App ist bereits mit diesem Schlüssel verbunden.",
       "CONNECTION_NOT_FOUND": "Verbindung nicht gefunden",
       "CREDENTIALS_FORMAT": "Der Benutzername muss 3 bis 64 Zeichen haben und das Passwort 8 bis 128.",
       "CURRENT_PASSWORD_INCORRECT": "Das aktuelle Passwort ist falsch",
@@ -51,6 +52,7 @@
       "KEY_NOT_FOUND": "Schlüssel nicht gefunden",
       "PASSKEY_LOGIN_FAILED": "Anmeldung mit diesem Passkey nicht möglich",
       "PASSKEY_NOT_FOUND": "Passkey nicht gefunden",
+      "PASSWORD_LENGTH": "Das Passwort muss 8 bis 128 Zeichen haben.",
       "PERMISSIONS_INVALID": "Ungültige Berechtigungen",
       "RECOVERY_CODE_INVALID": "Ungültiger oder bereits verwendeter Wiederherstellungscode",
       "REGISTRATION_DISABLED": "Die Registrierung ist deaktiviert",
