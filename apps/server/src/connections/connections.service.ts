@@ -253,32 +253,49 @@ export class ConnectionsService {
    * connect. Migrated databases also refuse such a row in the index, which covers requests that
    * arrive at the same time. What goes over MAX_PENDING_PERMISSIONS is dropped. Returns how many
    * requests were recorded.
+   *
+   * Requests for the same connection are counted and recorded one after the other, or requests that
+   * arrive together would each see the same room. They have a lock of their own, because they must not
+   * wait for a save. They only take it when there seems to be something to record.
    */
   async requestPermissions(
     connectionId: string,
     requested: PermissionDescriptor[],
   ): Promise<number> {
     if (requested.length === 0) return 0;
-    const existing = await this.prisma.connectionPermission.findMany({
+    if ((await this.newRequests(this.prisma, connectionId, requested)).length === 0) return 0;
+    return this.prisma.$transaction(async (tx) => {
+      await lockRequests(tx, connectionId);
+      const permissions = await this.newRequests(tx, connectionId, requested);
+      if (permissions.length === 0) return 0;
+      const { count } = await tx.connectionPermission.createMany({
+        data: permissions.map((p) => ({
+          connectionId,
+          method: p.method,
+          kind: p.kind ?? null,
+          allowed: false,
+        })),
+        skipDuplicates: true,
+      });
+      return count;
+    });
+  }
+
+  /** What the connection does not have yet, as far as there is room for more requests. */
+  private async newRequests(
+    db: Pick<Prisma.TransactionClient, 'connectionPermission'>,
+    connectionId: string,
+    requested: PermissionDescriptor[],
+  ): Promise<PermissionDescriptor[]> {
+    const existing = await db.connectionPermission.findMany({
       where: { connectionId },
       select: { method: true, kind: true, allowed: true },
     });
     const known = new Set(existing.map((p) => permissionKey(p)));
     const room = MAX_PENDING_PERMISSIONS - existing.filter((p) => !p.allowed).length;
-    const permissions = uniquePermissions(requested)
+    return uniquePermissions(requested)
       .filter((p) => !known.has(permissionKey(p)))
       .slice(0, Math.max(room, 0));
-    if (permissions.length === 0) return 0;
-    const { count } = await this.prisma.connectionPermission.createMany({
-      data: permissions.map((p) => ({
-        connectionId,
-        method: p.method,
-        kind: p.kind ?? null,
-        allowed: false,
-      })),
-      skipDuplicates: true,
-    });
-    return count;
   }
 
   /**
@@ -459,4 +476,9 @@ function uniquePermissions(permissions: readonly PermissionDescriptor[]): Permis
     seen.add(key);
     return true;
   });
+}
+
+/** Make requests of the same connection wait for each other until the transaction ends. */
+function lockRequests(db: Pick<Prisma.TransactionClient, '$queryRaw'>, connectionId: string) {
+  return db.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`;
 }

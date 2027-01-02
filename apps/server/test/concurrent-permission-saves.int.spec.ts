@@ -176,6 +176,24 @@ describe.skipIf(!RUN)('concurrent permission saves (DB integration)', () => {
     expect(granted.map((p) => p.method).sort()).toEqual(['nip04_decrypt', 'nip04_encrypt']);
   });
 
+  it('requests that arrive together stay within the limit', async () => {
+    const counts = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        service.requestPermissions(
+          connectionId,
+          Array.from({ length: 20 }, (_, j) => ({
+            method: 'sign_event' as const,
+            kind: 1000 + i * 20 + j,
+          })),
+        ),
+      ),
+    );
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(100);
+    await expect(
+      prisma.connectionPermission.count({ where: { connectionId, allowed: false } }),
+    ).resolves.toBe(100);
+  });
+
   it('a save does not hold up a request the client sends meanwhile', async () => {
     await duringSave(async () => {
       await expect(

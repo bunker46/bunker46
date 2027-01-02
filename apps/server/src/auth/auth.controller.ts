@@ -254,7 +254,8 @@ export class AuthController {
   ) {
     await this.usersService.confirmPassword(req.user.sub, body?.password);
     const secret = body?.secret;
-    if (typeof secret !== 'string' || !checkTotpCode(secret, body?.code).valid) {
+    const check = checkTotpCode(secret, body?.code);
+    if (typeof secret !== 'string' || !check.valid) {
       return {
         success: false,
         message: 'Invalid TOTP code',
@@ -264,7 +265,7 @@ export class AuthController {
 
     // This ends all sessions of the user. They have just given their password and a code, so they get
     // a new session instead of having to log in again.
-    const recoveryCodes = await this.totpService.enableTotp(req.user.sub, secret);
+    const recoveryCodes = await this.totpService.enableTotp(req.user.sub, secret, check.timeStep);
     const session = await this.authService.createVerifiedSession(
       req.user.sub,
       sessionContextFromRequest(req),

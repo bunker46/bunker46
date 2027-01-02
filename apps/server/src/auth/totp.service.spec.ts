@@ -22,6 +22,21 @@ describe('TotpService.verifyToken', () => {
     expect(service.verifyToken('encrypted', generateSync({ secret }))).toBe(true);
   });
 
+  it('does not accept the code that turned it on for signing in', async () => {
+    const encrypt = vi.fn().mockReturnValue('encrypted');
+    service = new TotpService(
+      { decrypt, encrypt } as never,
+      { updateTotpSecret: vi.fn() } as never,
+    );
+    const code = generateSync({ secret });
+    const check = checkTotpCode(secret, code);
+    if (!check.valid) throw new Error('The code should be valid');
+    await service.enableTotp('user-1', secret, check.timeStep);
+    expect(service.verifyToken('encrypted', code)).toBe(false);
+    vi.advanceTimersByTime(30_000);
+    expect(service.verifyToken('encrypted', generateSync({ secret }))).toBe(true);
+  });
+
   it('does not count a code as used for another secret', () => {
     const code = generateSync({ secret });
     expect(service.verifyToken('encrypted', code)).toBe(true);

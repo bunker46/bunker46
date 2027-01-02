@@ -144,7 +144,7 @@ describe.skipIf(!RUN)('sessions and recovery codes (DB integration)', () => {
   it('accepts each recovery code once, also when it is sent twice at the same moment', async () => {
     const { accessToken } = await auth.register('bob', 'password');
     const userId = jwt.decode<{ sub: string }>(accessToken).sub;
-    const codes = await totp.enableTotp(userId, totp.generateSecret());
+    const codes = await totp.enableTotp(userId, totp.generateSecret(), 0);
     expect(await prisma.session.count()).toBe(0);
 
     const results = await Promise.allSettled([
@@ -169,8 +169,8 @@ describe.skipIf(!RUN)('sessions and recovery codes (DB integration)', () => {
       const { accessToken } = await auth.register(name, 'password');
       ids.push(jwt.decode<{ sub: string }>(accessToken).sub);
     }
-    const codes = await totp.enableTotp(ids[0]!, totp.generateSecret());
-    await totp.enableTotp(ids[1]!, totp.generateSecret());
+    const codes = await totp.enableTotp(ids[0]!, totp.generateSecret(), 0);
+    await totp.enableTotp(ids[1]!, totp.generateSecret(), 0);
     await expect(auth.verifyRecoveryCode(ids[1]!, codes[0])).rejects.toThrow('Invalid recovery');
   });
 });

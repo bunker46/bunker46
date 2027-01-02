@@ -56,9 +56,13 @@ export class TotpService {
     return true;
   }
 
-  /** Returns the recovery codes. This is the only time they can be shown. */
-  async enableTotp(userId: string, secret: string): Promise<string[]> {
+  /**
+   * `timeStep` is that of the code that proved that the authenticator app works. That code is used now,
+   * like one for signing in. Returns the recovery codes. This is the only time they can be shown.
+   */
+  async enableTotp(userId: string, secret: string, timeStep: number): Promise<string[]> {
     const encryptedSecret = this.encryption.encrypt(secret);
+    this.lastTimeSteps.set(encryptedSecret, timeStep);
     const { codes, hashes } = generateRecoveryCodes(userId);
     await this.usersService.updateTotpSecret(userId, encryptedSecret, hashes);
     return codes;

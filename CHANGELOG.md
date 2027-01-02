@@ -21,8 +21,8 @@ are no database migrations and no settings to change.
 - Answers to a client are only sent to the relay that delivered the request and to the relays of that
   client's connection. They also went to relays that only belong to other connections with the same key.
   Such a relay could not read them, but could see that there was contact.
-- A code from the authenticator app signs in only once. To sign in on a second device right after the
-  first, wait for the next code.
+- A code from the authenticator app works only once, also the one that turns two-factor authentication
+  on. To sign in on a second device right after the first, wait for the next code.
 - A client can have at most 100 permission requests waiting for approval on a connection. There was no
   limit.
 - The answer to adding a key no longer contains the encrypted secret key.
